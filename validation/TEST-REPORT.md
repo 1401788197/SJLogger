@@ -117,3 +117,10 @@ Xcode 26.6 / iPhone 17 Pro / iOS 26.5 完整模拟器测试 **41 项通过、0 �
 - 随后确认 Trunk 已登记 0.6.1（2026-11-24 04:02:29 UTC，即北京时间 12:02:29），官方 Specs 仓库与 CocoaPods CDN 均可读取该版本。
 - 对比 Trunk 重定向规格、Specs 仓库及 CDN 的 podspec，版本与源码标签均为 0.6.1；Specs/CDN JSON 与本地 `pod ipc spec` 结果完全一致，确认发布成功。
 - 发布验证日志：`/tmp/sjlogger-061-trunk-push.log`。升级可使用 `pod 'SJLogger', '~> 0.6.1'`，已有项目执行 `pod update SJLogger --repo-update`。
+
+## 0.6.2 发布验证（2026-12-15）
+
+- 包含 `02370c9` 和 `fb6d8fe` 的日志持久化、统计、列表与正文处理优化。抓包配置及日志文件格式保持兼容。
+- podspec、HAR 导出、README 安装示例和示例工程统一为 0.6.2。`pod install --project-directory=Example` 成功，两个锁文件一致。
+- Xcode 26.6，iPhone 16e / iOS 26.3 模拟器，更新版本后重跑全部 56 项 XCTest，0 失败。未进行宿主 App 真机测试。
+- `pod lib lint SJLogger.podspec --allow-warnings --no-ansi` 通过 Core 和 Starscream 子库校验。Xcode 提示缺少 AppIntents 依赖并跳过相关元数据提取。

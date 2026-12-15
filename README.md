@@ -61,13 +61,13 @@ SJLogger 是一个 iOS App 内网络日志调试工具，用于在 Debug/测试�
 推荐只在 Debug 配置中集成：
 
 ```ruby
-pod 'SJLogger', '~> 0.6.1', :configurations => ['Debug']
+pod 'SJLogger', '~> 0.6.2', :configurations => ['Debug']
 ```
 
 如果你希望所有配置都安装：
 
 ```ruby
-pod 'SJLogger', '~> 0.6.1'
+pod 'SJLogger', '~> 0.6.2'
 ```
 
 `pod 'SJLogger'` 默认只会安装 `SJLogger/Core`，不会引入 Starscream。
@@ -77,7 +77,7 @@ pod 'SJLogger', '~> 0.6.1'
 如果项目里使用 Starscream，并希望自动记录 WebSocket 连接、断开、接收消息、错误等事件：
 
 ```ruby
-pod 'SJLogger/Starscream', '~> 0.6.1', :configurations => ['Debug']
+pod 'SJLogger/Starscream', '~> 0.6.2', :configurations => ['Debug']
 ```
 
 这个子库会额外引入：
@@ -299,7 +299,7 @@ SJLogger.logWebSocketSent(url: "wss://example.com/socket", text: "client message
 安装：
 
 ```ruby
-pod 'SJLogger/Starscream', '~> 0.6.1'
+pod 'SJLogger/Starscream', '~> 0.6.2'
 ```
 
 接入方式是用 `SJStarscreamProxy` 包一层你原来的 `WebSocketDelegate`。原来的代理不会失效，因为 proxy 记录日志后会继续转发事件。
@@ -433,6 +433,13 @@ SJLogger
 - 高级筛选的「重置」只重置面板条件，点击「应用」后生效；「取消」放弃本次修改。
 
 ## 更新日志
+
+### 0.6.2（2026-12-15）
+
+- 持久化时按新到旧逐条编码，达到文件上限即停止，降低大批量日志写盘的内存峰值。
+- 修复持续有请求时迟迟无法写盘、清除全部日志后旧记录可能重新出现的问题。
+- 减少悬浮球计数、列表统计、搜索和详情展示时的重复复制与解析，优化二进制响应处理。
+- 保留既有抓包开关、缓存条数与持久化文件格式。
 
 ### 0.6.1（2026-11-24）
 
