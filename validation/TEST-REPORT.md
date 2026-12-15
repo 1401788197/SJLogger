@@ -124,3 +124,9 @@ Xcode 26.6 / iPhone 17 Pro / iOS 26.5 完整模拟器测试 **41 项通过、0 �
 - podspec、HAR 导出、README 安装示例和示例工程统一为 0.6.2。`pod install --project-directory=Example` 成功，两个锁文件一致。
 - Xcode 26.6，iPhone 16e / iOS 26.3 模拟器，更新版本后重跑全部 56 项 XCTest，0 失败。未进行宿主 App 真机测试。
 - `pod lib lint SJLogger.podspec --allow-warnings --no-ansi` 通过 Core 和 Starscream 子库校验。Xcode 提示缺少 AppIntents 依赖并跳过相关元数据提取。
+
+### 0.6.2 发布结果
+
+- GitHub 的 `0.6.2` 标签指向发布提交 `b1b1d9f`。主分支后续更新了安装说明，标签未移动。
+- `pod trunk push` 完成远端源码验证后，服务端提示 Trunk 已于 2026 年 12 月 2 日转为只读，拒绝新规格。`pod trunk info SJLogger` 核实公共索引最新为 0.6.1。
+- 在独立临时目录中通过 Git 仓库和标签安装，`pod install` 成功解析 SJLogger/Core 0.6.2、SJLogger/Starscream 0.6.2 和 Starscream 4.0.8。下载的 Swift 源文件与发布提交一致，podspec 校验值与示例工程一致。该检查未集成宿主工程。

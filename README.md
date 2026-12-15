@@ -1,6 +1,6 @@
 # SJLogger
 
-[![Version](https://img.shields.io/cocoapods/v/SJLogger.svg?style=flat)](https://cocoapods.org/pods/SJLogger)
+[![Version](https://img.shields.io/github/v/tag/1401788197/SJLogger?sort=semver)](https://github.com/1401788197/SJLogger/tags)
 [![License](https://img.shields.io/cocoapods/l/SJLogger.svg?style=flat)](https://cocoapods.org/pods/SJLogger)
 [![Platform](https://img.shields.io/cocoapods/p/SJLogger.svg?style=flat)](https://cocoapods.org/pods/SJLogger)
 [![Swift](https://img.shields.io/badge/Swift-5.0-orange.svg?style=flat)](https://swift.org)
@@ -56,18 +56,20 @@ SJLogger 是一个 iOS App 内网络日志调试工具，用于在 Debug/测试�
 
 ## 安装
 
+CocoaPods Trunk 已转为只读，公共索引中的 SJLogger 版本停留在 0.6.1。安装 0.6.2 时请在 Podfile 中指定 Git 仓库与标签。已有项目请替换原有的 SJLogger 依赖声明，确保所有子库使用相同的来源和标签，然后运行 `pod install`。
+
 ### 默认安装
 
 推荐只在 Debug 配置中集成：
 
 ```ruby
-pod 'SJLogger', '~> 0.6.2', :configurations => ['Debug']
+pod 'SJLogger', :git => 'https://github.com/1401788197/SJLogger.git', :tag => '0.6.2', :configurations => ['Debug']
 ```
 
 如果你希望所有配置都安装：
 
 ```ruby
-pod 'SJLogger', '~> 0.6.2'
+pod 'SJLogger', :git => 'https://github.com/1401788197/SJLogger.git', :tag => '0.6.2'
 ```
 
 `pod 'SJLogger'` 默认只会安装 `SJLogger/Core`，不会引入 Starscream。
@@ -77,7 +79,7 @@ pod 'SJLogger', '~> 0.6.2'
 如果项目里使用 Starscream，并希望自动记录 WebSocket 连接、断开、接收消息、错误等事件：
 
 ```ruby
-pod 'SJLogger/Starscream', '~> 0.6.2', :configurations => ['Debug']
+pod 'SJLogger/Starscream', :git => 'https://github.com/1401788197/SJLogger.git', :tag => '0.6.2', :configurations => ['Debug']
 ```
 
 这个子库会额外引入：
@@ -299,7 +301,7 @@ SJLogger.logWebSocketSent(url: "wss://example.com/socket", text: "client message
 安装：
 
 ```ruby
-pod 'SJLogger/Starscream', '~> 0.6.2'
+pod 'SJLogger/Starscream', :git => 'https://github.com/1401788197/SJLogger.git', :tag => '0.6.2'
 ```
 
 接入方式是用 `SJStarscreamProxy` 包一层你原来的 `WebSocketDelegate`。原来的代理不会失效，因为 proxy 记录日志后会继续转发事件。
