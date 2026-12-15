@@ -136,7 +136,6 @@ public class SJLoggerSettingsViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "清除", style: .destructive) { _ in
             SJLoggerStorage.shared.clearAllLogs()
-            SJLoggerStorage.shared.clearPersistedLogs()
         })
         present(alert, animated: true)
     }

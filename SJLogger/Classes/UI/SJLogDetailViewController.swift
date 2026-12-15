@@ -70,7 +70,7 @@ public class SJLogDetailViewController: UIViewController {
         setupUI()
         loadLogDetails()
         if updatesFromStorage {
-            NotificationCenter.default.addObserver(self, selector: #selector(refreshLog),
+            NotificationCenter.default.addObserver(self, selector: #selector(logDidChange),
                                                    name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
             refreshLog()
         }
@@ -78,7 +78,12 @@ public class SJLogDetailViewController: UIViewController {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    @objc private func refreshLog() {
+    @objc private func logDidChange(_ notification: Notification) {
+        guard notification.userInfo?[SJLoggerStorage.changedIDKey] as? String == log.id else { return }
+        refreshLog()
+    }
+
+    private func refreshLog() {
         refreshGeneration += 1
         let generation = refreshGeneration
         SJLoggerStorage.shared.getLog(byId: log.id) { [weak self] latest in
@@ -201,8 +206,8 @@ public class SJLogDetailViewController: UIViewController {
         
         // 请求体
         if let body = log.requestBodyString {
-            let formattedBody = formatJSONIfPossible(body)
-            addSection(title: "请求体", content: formattedBody, copyable: true, isJSON: body.isJSON)
+            let pretty = body.prettyJSON
+            addSection(title: "请求体", content: pretty ?? body, copyable: true, isJSON: pretty != nil)
         }
         
         // 响应头
@@ -213,8 +218,8 @@ public class SJLogDetailViewController: UIViewController {
         
         // 响应体
         if let body = log.responseBodyString {
-            let formattedBody = formatJSONIfPossible(body)
-            addSection(title: "响应体", content: formattedBody, copyable: true, isJSON: body.isJSON)
+            let pretty = body.prettyJSON
+            addSection(title: "响应体", content: pretty ?? body, copyable: true, isJSON: pretty != nil)
         }
         
         // TCP信息
@@ -248,7 +253,7 @@ public class SJLogDetailViewController: UIViewController {
         
         // JSON语法高亮
         if isJSON {
-            textView.attributedText = SJSyntaxHighlighter.highlight(content, fontSize: 12)
+            textView.attributedText = SJSyntaxHighlighter.highlightFormattedJSON(content, fontSize: 12)
         } else {
             textView.text = content
             textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -367,15 +372,5 @@ public class SJLogDetailViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             alert.dismiss(animated: true)
         }
-    }
-    
-    // MARK: - JSON格式化
-    
-    private func formatJSONIfPossible(_ string: String) -> String {
-        // 尝试格式化JSON
-        if let prettyJSON = string.prettyJSON {
-            return prettyJSON
-        }
-        return string
     }
 }

@@ -434,13 +434,22 @@ public class SJLogListViewController: UIViewController {
     }
 
     private func applyQuery(reload: Bool) {
-        filteredLogs = scopedLogs(from: displayedLogs)
-        let displayedIDs = Set(displayedLogs.map(\.id))
-        pendingCount = scopedLogs(from: allLogs).filter { !displayedIDs.contains($0.id) }.count
-        selectedLogs.formIntersection(Set(filteredLogs.map(\.id)))
+        let domainLogs = query.apply(to: matchingHost(in: displayedLogs))
+        let summary = SJLogSummary(domainLogs)
+        filteredLogs = quickFilter == .all ? domainLogs : scopedLogs(from: displayedLogs)
+        // 固定模式只需检查尚未显示的记录。实时列表和历史快照无需再次搜索正文。
+        pendingCount = 0
+        if refreshMode == .frozen && displayedLogs.count < allLogs.count {
+            let displayedIDs = Set(displayedLogs.map(\.id))
+            pendingCount = scopedLogs(from: allLogs.filter { !displayedIDs.contains($0.id) }).count
+        }
+        if !selectedLogs.isEmpty { selectedLogs.formIntersection(filteredLogs.map(\.id)) }
         updateNewLogsBanner()
-        updateStats()
-        updateQuickFilterCounts()
+        if fixedPath == nil {
+            statsBar.update(total: filteredLogs.count,
+                            summary: quickFilter == .all ? summary : SJLogSummary(filteredLogs))
+        }
+        updateQuickFilterCounts(domainLogs, summary: summary)
         updateFilterBadge()
         updateEndpointFiltersIfNeeded()
         updateActionMenu()
@@ -458,18 +467,17 @@ public class SJLogListViewController: UIViewController {
         return q
     }
 
+    private func matchingHost(in logs: [SJLoggerModel]) -> [SJLoggerModel] {
+        guard let host = selectedHost else { return logs }
+        return logs.filter { $0.host == host }
+    }
+
     private func scopedLogs(from logs: [SJLoggerModel]) -> [SJLoggerModel] {
-        let domainLogs = logs.filter { selectedHost == nil || $0.host == selectedHost }
-        return effectiveQuery.apply(to: domainLogs)
+        effectiveQuery.apply(to: matchingHost(in: logs))
     }
-    
+
     // MARK: - 统计 / 提示条 / 操作状态
-    
-    private func updateStats() {
-        guard fixedPath == nil else { return }
-        statsBar.update(with: filteredLogs)
-    }
-    
+
     private func updateNewLogsBanner() {
         if pendingCount > 0 && refreshMode == .frozen && !isSelectionMode {
             newLogsBanner.isHidden = false
@@ -486,17 +494,15 @@ public class SJLogListViewController: UIViewController {
         SJCustomNavigationBar.setIcon(imageName, for: filterButton)
     }
 
-    private func updateQuickFilterCounts() {
-        let domainLogs = query.apply(to: displayedLogs.filter { selectedHost == nil || $0.host == selectedHost })
-        let failed = domainLogs.filter { $0.isFailure }.count
+    private func updateQuickFilterCounts(_ domainLogs: [SJLoggerModel], summary: SJLogSummary) {
         let slow = domainLogs.filter {
             ($0.duration ?? 0) >= SJLoggerConfig.shared.slowRequestThresholdMs
         }.count
         compactFilterBar.setFilterTitles([
             "全部 \(domainLogs.count)",
-            "失败 \(failed)",
+            "失败 \(summary.failed)",
             "慢请求 \(slow)",
-            "已取消 \(domainLogs.filter { $0.isCancelled }.count)"
+            "已取消 \(summary.cancelled)"
         ])
         compactFilterBar.setSelectedIndex(quickFilter.rawValue)
     }
@@ -526,7 +532,6 @@ public class SJLogListViewController: UIViewController {
         let title = selectedHost ?? "全部域名"
         compactFilterBar.setDomain(title: title,
                                    menu: UIMenu(title: "选择域名", options: .displayInline, children: actions))
-        updateQuickFilterCounts()
     }
 
     private func selectDomain(_ host: String?) {

@@ -65,20 +65,17 @@ extension SJEndpointGroup {
         for key in order {
             guard let items = buckets[key], let latest = items.first else { continue }
             
-            let success = items.filter { $0.isSuccess }.count
-            let failed = items.filter { $0.isFailure }.count
-            let durations = items.compactMap { $0.duration }
-            let avg = durations.isEmpty ? 0 : durations.reduce(0, +) / Double(durations.count)
+            let summary = SJLogSummary(items)
             let lastTime = items.map { $0.startTime }.max() ?? latest.startTime
             
             let group = SJEndpointGroup(
                 path: key.path,
                 host: key.host,
                 count: items.count,
-                successCount: success,
-                failedCount: failed,
-                cancelledCount: items.filter { $0.isCancelled }.count,
-                averageDuration: avg,
+                successCount: summary.success,
+                failedCount: summary.failed,
+                cancelledCount: summary.cancelled,
+                averageDuration: summary.averageDuration,
                 lastTime: lastTime,
                 lastStatusCode: latest.statusCode,
                 type: latest.type,

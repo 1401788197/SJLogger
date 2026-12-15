@@ -18,11 +18,28 @@ public class SJLoggerStorage {
     /// 落盘节流工作项
     private var persistWorkItem: DispatchWorkItem?
 
-    /// 每次安排或取消持久化时递增，防止旧工作项在清理后把文件重新写回
-    private var persistGeneration: UInt = 0
-    
+    static let countKey = "SJLoggerLogCount"
+    static let changedIDKey = "SJLoggerChangedID"
+
     private init() {}
-    
+
+    /// 在写入所在的 barrier 内取值，通知只携带轻量信息，避免为刷新徽章复制整份日志。
+    private func notifyUpdate(id: String? = nil) {
+        let count = logs.count
+        DispatchQueue.main.async {
+            var info: [String: Any] = [Self.countKey: count]
+            info[Self.changedIDKey] = id
+            NotificationCenter.default.post(name: Self.logsDidUpdateNotification, object: nil, userInfo: info)
+        }
+    }
+
+    func getLogCount(completion: @escaping (Int) -> Void) {
+        queue.async {
+            let count = self.logs.count
+            DispatchQueue.main.async { completion(count) }
+        }
+    }
+
     // MARK: - 添加日志
     /// 添加新日志
     public func addLog(_ log: SJLoggerModel) {
@@ -35,15 +52,11 @@ public class SJLoggerStorage {
             // 检查是否超过最大数量
             let maxCount = max(1, SJLoggerConfig.shared.maxLogCount)
             if self.logs.count > maxCount {
-                self.logs = Array(self.logs.prefix(maxCount))
+                self.logs.removeLast(self.logs.count - maxCount)
             }
             
-            self.schedulePersist(mergeWithPersistedLogs: true)
-            
-            // 发送通知
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-            }
+            self.schedulePersist()
+            self.notifyUpdate(id: storedLog.id)
             
             // 打印到控制台
             if SJLoggerConfig.shared.printToConsole {
@@ -59,12 +72,8 @@ public class SJLoggerStorage {
             
             if let index = self.logs.firstIndex(where: { $0.id == log.id }) {
                 self.logs[index] = log.snapshot()
-                self.schedulePersist(mergeWithPersistedLogs: true)
-                
-                // 发送通知
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-                }
+                self.schedulePersist()
+                self.notifyUpdate(id: log.id)
             }
         }
     }
@@ -78,11 +87,8 @@ public class SJLoggerStorage {
             let updatedLog = self.logs[index].snapshot()
             mutate(updatedLog)
             self.logs[index] = updatedLog
-            self.schedulePersist(mergeWithPersistedLogs: true)
-
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-            }
+            self.schedulePersist()
+            self.notifyUpdate(id: id)
         }
     }
     
@@ -191,10 +197,7 @@ public class SJLoggerStorage {
             guard let self = self else { return }
             
             self.logs.removeAll()
-            
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-            }
+            self.notifyUpdate()
         }
     }
     
@@ -204,11 +207,8 @@ public class SJLoggerStorage {
             guard let self = self else { return }
             
             self.logs.removeAll()
-            self.schedulePersist(mergeWithPersistedLogs: false)
-            
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-            }
+            self.removePersistedFile()
+            self.notifyUpdate()
         }
     }
     
@@ -218,11 +218,8 @@ public class SJLoggerStorage {
             guard let self = self else { return }
             
             self.logs.removeAll { $0.id == id }
-            self.schedulePersist(mergeWithPersistedLogs: true)
-            
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: SJLoggerStorage.logsDidUpdateNotification, object: nil)
-            }
+            self.schedulePersist()
+            self.notifyUpdate(id: id)
         }
     }
     
@@ -312,11 +309,7 @@ public class SJLoggerStorage {
                 return
             }
             
-            let total = self.logs.count
-            let success = self.logs.filter { $0.isSuccess }.count
-            let failed = self.logs.filter { $0.isFailure }.count
-            let totalSize = self.logs.reduce(0) { $0 + $1.responseSize }
-            
+            let summary = SJLogSummary(self.logs)
             var typeCount: [String: Int] = [:]
             for log in self.logs {
                 let key = log.type.rawValue
@@ -324,11 +317,11 @@ public class SJLoggerStorage {
             }
             
             let stats: [String: Any] = [
-                "total": total,
-                "success": success,
-                "failed": failed,
-                "cancelled": self.logs.filter { $0.isCancelled }.count,
-                "totalSize": totalSize,
+                "total": self.logs.count,
+                "success": summary.success,
+                "failed": summary.failed,
+                "cancelled": summary.cancelled,
+                "totalSize": summary.totalSize,
                 "typeCount": typeCount
             ]
             
@@ -389,34 +382,19 @@ public class SJLoggerStorage {
         return folder.appendingPathComponent("logs.json")
     }
     
-    /// 安排一次节流落盘（0.8s 内多次调用只写一次）
-    /// - Note: 必须在 barrier 队列内调用
-    private func schedulePersist(mergeWithPersistedLogs: Bool) {
-        guard SJLoggerConfig.shared.persistLogs else { return }
-        persistWorkItem?.cancel()
-        persistGeneration &+= 1
-        let generation = persistGeneration
-        let work = DispatchWorkItem { [weak self] in
-            self?.writeToDisk(mergeWithPersistedLogs: mergeWithPersistedLogs,
-                              generation: generation)
-        }
-        persistWorkItem = work
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.8, execute: work)
-    }
-    
-    /// 立即将日志写入磁盘
-    private func writeToDisk(mergeWithPersistedLogs: Bool, generation: UInt) {
-        queue.async { [weak self] in
-            guard let self = self,
-                  generation == self.persistGeneration,
-                  SJLoggerConfig.shared.persistLogs,
-                  let url = self.persistFileURL else { return }
+    /// 首次变更开启 0.8 秒窗口，期间的变更并入同一次写盘，持续流量不会推迟截止时间。
+    private func schedulePersist() {
+        guard SJLoggerConfig.shared.persistLogs, persistWorkItem == nil else { return }
+        let work = DispatchWorkItem(flags: .barrier) { [weak self] in
+            guard let self = self else { return }
+            self.persistWorkItem = nil
+            guard SJLoggerConfig.shared.persistLogs, !self.logs.isEmpty, let url = self.persistFileURL else { return }
             autoreleasepool {
                 do {
                     let data = try Self.encodedSnapshotForPersistence(
                         self.logs, maxBytes: SJLoggerConfig.shared.maxPersistedLogFileSize
                     ) {
-                        mergeWithPersistedLogs ? Self.readPersistedLogs(from: url) : []
+                        Self.readPersistedLogs(from: url)
                     }
                     try data.write(to: url, options: .atomic)
                 } catch {
@@ -424,6 +402,8 @@ public class SJLoggerStorage {
                 }
             }
         }
+        persistWorkItem = work
+        queue.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     private static func readPersistedLogs(from url: URL) -> [SJLoggerModel] {
@@ -478,12 +458,15 @@ public class SJLoggerStorage {
     /// 清空磁盘上的持久化文件
     public func clearPersistedLogs() {
         queue.async(flags: .barrier) { [weak self] in
-            guard let self = self else { return }
-            self.persistGeneration &+= 1
-            self.persistWorkItem?.cancel()
-            self.persistWorkItem = nil
-            guard let url = self.persistFileURL else { return }
-            try? FileManager.default.removeItem(at: url)
+            self?.removePersistedFile()
         }
+    }
+
+    /// 与写盘任务共用同一 barrier 队列，清空后不会合并上一次的历史文件。
+    private func removePersistedFile() {
+        persistWorkItem?.cancel()
+        persistWorkItem = nil
+        guard let url = persistFileURL else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }

@@ -89,6 +89,14 @@ public struct SJLogQuery {
     
     /// 判断单条日志是否匹配
     public func matches(_ log: SJLoggerModel) -> Bool {
+        matches(log, keyword: normalizedKeyword)
+    }
+
+    private var normalizedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func matches(_ log: SJLoggerModel, keyword kw: String) -> Bool {
         // path
         if let path = path, log.path != path {
             return false
@@ -122,27 +130,26 @@ public struct SJLogQuery {
         if let end = endDate, log.startTime > end {
             return false
         }
-        // 关键字
-        let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !kw.isEmpty {
-            let hit = log.url.lowercased().contains(kw)
-                || (log.method?.rawValue.lowercased().contains(kw) ?? false)
-                || (log.requestBodyString?.lowercased().contains(kw) ?? false)
-                || (log.responseBodyString?.lowercased().contains(kw) ?? false)
-            let headerHit = [log.requestHeaders, log.responseHeaders].contains { headers in
-                headers?.contains { $0.key.lowercased().contains(kw) || $0.value.lowercased().contains(kw) } ?? false
+        // 先查元数据，命中时无需解密、格式化或解析正文。
+        if kw.isEmpty || log.url.lowercased().contains(kw)
+            || log.method?.rawValue.lowercased().contains(kw) == true { return true }
+        for case let headers? in [log.requestHeaders, log.responseHeaders] {
+            if headers.contains(where: { $0.key.lowercased().contains(kw) || $0.value.lowercased().contains(kw) }) {
+                return true
             }
-            let businessHit = log.businessResult.map {
-                $0.code.lowercased().contains(kw) || $0.message.lowercased().contains(kw)
-            } ?? false
-            if !hit && !headerHit && !businessHit { return false }
         }
-        return true
+        return autoreleasepool {
+            if log.requestBodyString?.lowercased().contains(kw) == true
+                || log.responseBodyString?.lowercased().contains(kw) == true { return true }
+            guard let business = log.businessResult else { return false }
+            return business.code.lowercased().contains(kw) || business.message.lowercased().contains(kw)
+        }
     }
-    
+
     /// 对一组日志应用筛选
     public func apply(to logs: [SJLoggerModel]) -> [SJLoggerModel] {
         guard !isEmpty else { return logs }
-        return logs.filter { matches($0) }
+        let kw = normalizedKeyword
+        return logs.filter { matches($0, keyword: kw) }
     }
 }

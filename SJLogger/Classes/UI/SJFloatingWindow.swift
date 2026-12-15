@@ -43,7 +43,7 @@ class SJFloatingWindow: UIView {
         setupGestures()
         observeLogUpdates()
         observeWindowChanges()
-        updateCount()
+        self.refreshCount()
     }
     
     required init?(coder: NSCoder) {
@@ -206,7 +206,7 @@ class SJFloatingWindow: UIView {
             UIView.animate(withDuration: 0.18, delay: 0.45) {
                 self.transform = .identity
                 self.circleView.backgroundColor = originalColor
-                self.countLabel.text = "0"
+                self.refreshCount()
             }
         }
     }
@@ -277,12 +277,17 @@ class SJFloatingWindow: UIView {
                                               object: nil)
     }
     
-    @objc private func updateCount() {
-        SJLoggerStorage.shared.getAllLogs { [weak self] logs in
-            guard let self = self else { return }
-            
-            let count = logs.count
-            self.countLabel.text = count > 99 ? "99+" : "\(count)"
-        }
+    private func refreshCount() {
+        SJLoggerStorage.shared.getLogCount { [weak self] count in self?.displayCount(count) }
+    }
+
+    @objc private func updateCount(_ notification: Notification) {
+        guard let count = notification.userInfo?[SJLoggerStorage.countKey] as? Int else { return }
+        displayCount(count)
+    }
+
+    private func displayCount(_ count: Int) {
+        let text = count > 99 ? "99+" : "\(count)"
+        if countLabel.text != text { countLabel.text = text }
     }
 }

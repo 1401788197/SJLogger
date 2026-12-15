@@ -331,16 +331,14 @@ class SJStatsBar: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(with logs: [SJLoggerModel]) {
-        let total = logs.count
-        let success = logs.filter { $0.isSuccess }.count
-        let failed = logs.filter { $0.isFailure }.count
-        let cancelled = logs.filter { $0.isCancelled }.count
+    func update(total: Int, summary: SJLogSummary) {
+        let success = summary.success
+        let failed = summary.failed
+        let cancelled = summary.cancelled
         let resolved = success + failed
         let rate = resolved > 0 ? Int((Double(success) / Double(resolved) * 100).rounded()) : 0
-        let durations = logs.compactMap { $0.duration }
-        let average = durations.isEmpty ? 0 : Int(durations.reduce(0, +) / Double(durations.count))
-        let totalSize = logs.reduce(0) { $0 + $1.responseSize }
+        let average = Int(summary.averageDuration)
+        let totalSize = summary.totalSize
         let size = ByteCountFormatter.string(fromByteCount: Int64(totalSize), countStyle: .binary)
 
         summaryLabel.text = "共 \(total) 条 · 成功 \(success) · 失败 \(failed) · 取消 \(cancelled)"

@@ -48,9 +48,15 @@ public struct SJBusinessResult: Codable, Equatable {
     /// 默认协议：顶层 code + message（或 msg），code 为整数或整数字符串，0 成功。
     /// 不把任意业务对象中的 code、布尔值、嵌套字段或无效 JSON 猜测成错误。
     public static func parseJSONEnvelope(_ log: SJLoggerModel) -> SJBusinessResult? {
-        guard let text = log.responseBodyString,
-              let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let body = log.responseBody else { return nil }
+        // 仅展示时需要十六进制文本。业务解析直接读取原始 JSON 或解密结果。
+        let data: Data
+        if let decrypted = SJLoggerConfig.shared.bodyDecryptor?(body), !decrypted.isEmpty {
+            data = Data(decrypted.utf8)
+        } else {
+            data = body
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let message = (json["message"] as? String) ?? (json["msg"] as? String) else { return nil }
         let code: String
         if let number = json["code"] as? NSNumber {
@@ -162,7 +168,7 @@ public class SJLoggerModel: Codable {
     /// 仅 HTTP/HTTPS 响应参与业务判断，复用展示用解密器，不修改原始响应。
     public var businessResult: SJBusinessResult? {
         guard type == .http || type == .https, responseBody != nil else { return nil }
-        return SJLoggerConfig.shared.businessResultParser?(self)
+        return autoreleasepool { SJLoggerConfig.shared.businessResultParser?(self) }
     }
 
     public var businessError: SJBusinessResult? {
@@ -315,10 +321,50 @@ public class SJLoggerModel: Codable {
     }
 }
 
+/// 对同一批日志只判定一次失败状态，不缓存可变模型或自定义解析器的结果。
+struct SJLogSummary {
+    private(set) var success = 0
+    private(set) var failed = 0
+    private(set) var cancelled = 0
+    private(set) var totalSize = 0
+    private var durationSum: Double = 0
+    private var durationCount = 0
+
+    var averageDuration: Double {
+        durationCount == 0 ? 0 : durationSum / Double(durationCount)
+    }
+
+    init(_ logs: [SJLoggerModel]) {
+        for log in logs {
+            if log.isCancelled {
+                cancelled += 1
+            } else if log.isFailure {
+                failed += 1
+            } else if let code = log.statusCode, (200...299).contains(code) {
+                success += 1
+            }
+            if let duration = log.duration {
+                durationSum += duration
+                durationCount += 1
+            }
+            totalSize += log.responseSize
+        }
+    }
+}
+
 // MARK: - Data Extension
 extension Data {
     /// 转换为十六进制字符串
     var hexString: String {
-        return map { String(format: "%02x", $0) }.joined(separator: " ")
+        guard !isEmpty else { return "" }
+        let digits = Array("0123456789abcdef".utf8)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(count * 3 - 1)
+        for byte in self {
+            if !bytes.isEmpty { bytes.append(UInt8(ascii: " ")) }
+            bytes.append(digits[Int(byte >> 4)])
+            bytes.append(digits[Int(byte & 0x0F)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }

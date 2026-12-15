@@ -481,6 +481,131 @@ class Tests: XCTestCase {
         XCTAssertGreaterThan(try JSONEncoder().encode(Array(next)).count, config.maxPersistedLogFileSize)
     }
 
+    func testContinuousTrafficIsPersistedBeforeTrafficStops() throws {
+        let storage = SJLoggerStorage.shared
+        storage.clearPersistedLogs()
+        defer { storage.clearPersistedLogs() }
+        SJLoggerConfig.shared.persistLogs = true
+        let first = makeLog(id: "first")
+        storage.addLog(first)
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            storage.updateLog(byId: first.id) { $0.endTime = Date() }
+        }
+        defer { timer.invalidate() }
+        let read = expectation(description: "持续更新期间写盘")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            storage.getPersistedLogs { logs in
+                XCTAssertEqual(logs.map(\.id), [first.id])
+                XCTAssertNotNil(logs.first?.endTime)
+                read.fulfill()
+            }
+        }
+        wait(for: [read], timeout: 4)
+    }
+
+    func testClearAllDoesNotMergeOldFileIntoNextWrite() throws {
+        let storage = SJLoggerStorage.shared
+        let config = SJLoggerConfig.shared
+        storage.clearPersistedLogs()
+        defer { storage.clearPersistedLogs() }
+        config.persistLogs = true
+        storage.addLog(makeLog(id: "old"))
+        let url = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+            .appendingPathComponent("SJLogger/logs.json")
+        let oldWritten = expectation(description: "已有历史记录")
+        storage.getAllLogs { _ in oldWritten.fulfill() }
+        wait(for: [oldWritten], timeout: 2)
+        waitUntil { FileManager.default.fileExists(atPath: url.path) }
+        storage.clearAllLogs()
+        storage.addLog(makeLog(id: "new"))
+        waitUntil {
+            guard let data = try? Data(contentsOf: url),
+                  let logs = try? JSONDecoder().decode([SJLoggerModel].self, from: data) else { return false }
+            return logs.first?.id == "new"
+        }
+        let persisted = try JSONDecoder().decode([SJLoggerModel].self, from: Data(contentsOf: url))
+        XCTAssertEqual(persisted.map(\.id), ["new"])
+    }
+
+    func testFloatingCountTracksUpdatesAtCapacityAndAfterClear() throws {
+        let storage = SJLoggerStorage.shared
+        SJLoggerConfig.shared.maxLogCount = 100
+        storage.addLog(makeLog(id: "initial"))
+        let window = SJFloatingWindow()
+        let label = try XCTUnwrap(firstSubview(in: window) as UILabel?)
+        waitUntil { label.text == "1" }
+        for index in 0..<120 {
+            storage.addLog(makeLog(id: "count-\(index)"))
+        }
+        storage.updateLog(byId: "count-119") { $0.statusCode = 204 }
+        let counted = expectation(description: "条数受限且徽章封顶")
+        storage.getLogCount { count in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(count, 100)
+            XCTAssertEqual(label.text, "99+")
+            counted.fulfill()
+        }
+        wait(for: [counted], timeout: 3)
+        storage.removeLog(byId: "count-119")
+        waitUntil { label.text == "99" }
+        storage.clearCurrentLogs()
+        waitUntil { label.text == "0" }
+    }
+
+    func testBinaryDisplayAndJSONHighlightPreserveContent() throws {
+        let log = makeLog()
+        log.responseBody = Data([0xFF, 0x00, 0x0A, 0x42])
+        XCTAssertNil(log.businessResult)
+        XCTAssertEqual(log.responseBodyString, "ff 00 0a 42")
+        XCTAssertEqual(Data().hexString, "")
+        XCTAssertEqual(SJSyntaxHighlighter.highlight("plain").string, "plain")
+
+        let body = #"{"z":true,"a":"中文"}"#
+        let pretty = try XCTUnwrap(body.prettyJSON)
+        XCTAssertEqual(SJSyntaxHighlighter.highlight(body).string, pretty)
+        log.requestBody = Data(body.utf8)
+        let detail = SJLogDetailViewController(log: log, updatesFromStorage: false)
+        detail.loadViewIfNeeded()
+        let texts = allSubviews(in: detail.view).compactMap { ($0 as? UITextView)?.text }
+        XCTAssertTrue(texts.contains(pretty))
+        XCTAssertTrue(texts.contains("ff 00 0a 42"))
+    }
+
+    func testSearchSkipsBodyWorkWhenURLOrHeaderMatches() {
+        let log = makeLog(url: "https://example.com/match", responseBody: "binary")
+        log.responseHeaders = ["X-Request-ID": "header-value"]
+        SJLoggerConfig.shared.bodyDecryptor = { _ in
+            XCTFail("匹配到地址或请求头后不需要解密正文")
+            return nil
+        }
+        SJLoggerConfig.shared.businessResultParser = { _ in
+            XCTFail("命中后不需要解析业务结果")
+            return nil
+        }
+        var query = SJLogQuery()
+        for keyword in ["MATCH", " header-value "] {
+            query.keyword = keyword
+            XCTAssertTrue(query.matches(log))
+        }
+    }
+
+    func testAggregatesParseEachBusinessResultOnlyOnce() {
+        let logs = [makeLog(responseBody: "success"), makeLog(responseBody: "failure")]
+        var calls = 0
+        SJLoggerConfig.shared.businessResultParser = { log in
+            calls += 1
+            return SJBusinessResult(code: "test", message: "", isSuccess: log.id == logs[0].id)
+        }
+        let groups = SJEndpointGroup.build(from: logs)
+        XCTAssertEqual(groups.first?.successCount, 1)
+        XCTAssertEqual(groups.first?.failedCount, 1)
+        XCTAssertEqual(calls, 2)
+        calls = 0
+        let list = SJLogListViewController(title: "Test", logs: logs)
+        list.loadViewIfNeeded()
+        XCTAssertEqual(calls, 2)
+    }
+
     func testClearingPersistedLogsCancelsPendingDiskWrite() {
         let config = SJLoggerConfig.shared
         config.persistLogs = true

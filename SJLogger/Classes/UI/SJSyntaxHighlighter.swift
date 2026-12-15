@@ -36,16 +36,23 @@ public enum SJSyntaxHighlighter {
     ///   - jsonString: 原始JSON文本（可未格式化）
     ///   - fontSize: 字号
     public static func highlight(_ jsonString: String, fontSize: CGFloat = 12) -> NSAttributedString {
-        let pretty = jsonString.prettyJSON ?? jsonString
+        guard let pretty = jsonString.prettyJSON else {
+            return NSAttributedString(string: jsonString, attributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular),
+                .foregroundColor: palette.base
+            ])
+        }
+        return highlightFormattedJSON(pretty, fontSize: fontSize)
+    }
+
+    /// 详情页已经格式化过的正文可以直接上色，无需重复解析 JSON。
+    static func highlightFormattedJSON(_ pretty: String, fontSize: CGFloat) -> NSAttributedString {
         let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         let p = palette
         let result = NSMutableAttributedString(
             string: pretty,
             attributes: [.font: font, .foregroundColor: p.base]
         )
-        
-        // 只有合法JSON才上色，避免误伤普通文本
-        guard jsonString.isJSON else { return result }
         
         let ns = pretty as NSString
         let full = NSRange(location: 0, length: ns.length)
