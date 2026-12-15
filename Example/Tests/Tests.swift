@@ -389,6 +389,98 @@ class Tests: XCTestCase {
         wait(for: [expectation], timeout: 3)
     }
 
+    func testPersistenceRespectsExactJSONByteLimitAndKeepsNewestPrefix() throws {
+        let newest = makeLog(id: "新", requestBody: "请求", responseBody: "ok")
+        let second = makeLog(id: "second", responseBody: "中文\n\"quoted\"")
+        second.responseHeaders = ["X-Test": "a/b"]
+        let older = makeLog(id: "older")
+        let limit = try JSONEncoder().encode([newest, second]).count
+
+        for (budget, ids) in [(limit, ["新", "second"]), (limit - 1, ["新"])] {
+            let data = try SJLoggerStorage.encodedSnapshotForPersistence(
+                [newest, second, older], maxBytes: budget
+            ) {
+                XCTFail("不应读取已无法容纳的历史日志")
+                return []
+            }
+            XCTAssertLessThanOrEqual(data.count, budget)
+            let decoded = try JSONDecoder().decode([SJLoggerModel].self, from: data)
+            XCTAssertEqual(decoded.map(\.id), ids)
+            XCTAssertEqual(decoded.first?.requestBody, newest.requestBody)
+            XCTAssertEqual(decoded.first?.responseBody, newest.responseBody)
+        }
+    }
+
+    func testPersistenceStopsBeforeEncodingDiscardedTail() throws {
+        let oversized = makeLog(id: "oversized")
+        oversized.requestBody = Data(repeating: 0xFF, count: 1024 * 1024)
+        // 若遍历到尾部，非有限日期会令 JSONEncoder 抛错。
+        let tail = makeLog(id: "tail", startTime: Date(timeIntervalSinceReferenceDate: .infinity))
+        XCTAssertThrowsError(try JSONEncoder().encode(tail))
+        let data = try SJLoggerStorage.encodedSnapshotForPersistence(
+            [oversized, tail], maxBytes: 1024
+        ) {
+            XCTFail("首条超限时应停止合并")
+            return []
+        }
+        XCTAssertEqual(data, Data("[]".utf8))
+        XCTAssertEqual(oversized.requestBody?.count, 1024 * 1024)
+    }
+
+    func testPersistenceMergesHistoryByIDWithAndWithoutLimit() throws {
+        let current = makeLog(id: "updated", status: 204)
+        let stale = makeLog(id: "updated", status: nil)
+        let previous = makeLog(id: "previous")
+        let oldest = makeLog(id: "oldest")
+        let limit = try JSONEncoder().encode([current, previous]).count
+
+        for budget in [limit, 0] {
+            let data = try SJLoggerStorage.encodedSnapshotForPersistence([current], maxBytes: budget) {
+                [stale, previous, oldest]
+            }
+            let decoded = try JSONDecoder().decode([SJLoggerModel].self, from: data)
+            let expected = budget == 0 ? ["updated", "previous", "oldest"] : ["updated", "previous"]
+            XCTAssertEqual(decoded.map(\.id), expected)
+            XCTAssertEqual(decoded.first?.statusCode, 204)
+        }
+    }
+
+    func testPersistenceUnderLoadKeepsCaptureIntact() throws {
+        let config = SJLoggerConfig.shared
+        let storage = SJLoggerStorage.shared
+        storage.clearPersistedLogs()
+        defer { storage.clearPersistedLogs() }
+        config.maxPersistedLogFileSize = 1024 * 1024
+        config.persistLogs = true
+        let logs = (0..<150).map { index -> SJLoggerModel in
+            let log = makeLog(id: "load-\(index)")
+            log.responseBody = Data(repeating: UInt8(index), count: 16 * 1024)
+            return log
+        }
+        logs.forEach { storage.addLog($0) }
+
+        let captured = expectation(description: "保留完整内存日志")
+        storage.getAllLogs { stored in
+            XCTAssertEqual(stored.map(\.id), logs.reversed().map(\.id))
+            XCTAssertEqual(stored.last?.responseBody, logs.first?.responseBody)
+            captured.fulfill()
+        }
+        wait(for: [captured], timeout: 3)
+
+        let url = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+            .appendingPathComponent("SJLogger/logs.json")
+        waitUntil { FileManager.default.fileExists(atPath: url.path) }
+        let data = try Data(contentsOf: url)
+        XCTAssertLessThanOrEqual(data.count, config.maxPersistedLogFileSize)
+        let persisted = try JSONDecoder().decode([SJLoggerModel].self, from: data)
+        XCTAssertFalse(persisted.isEmpty)
+        XCTAssertLessThan(persisted.count, logs.count)
+        XCTAssertEqual(persisted.map(\.id), logs.reversed().prefix(persisted.count).map(\.id))
+        XCTAssertEqual(persisted.first?.responseBody, logs.last?.responseBody)
+        let next = logs.reversed().prefix(persisted.count + 1)
+        XCTAssertGreaterThan(try JSONEncoder().encode(Array(next)).count, config.maxPersistedLogFileSize)
+    }
+
     func testClearingPersistedLogsCancelsPendingDiskWrite() {
         let config = SJLoggerConfig.shared
         config.persistLogs = true

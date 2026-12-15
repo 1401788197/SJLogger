@@ -253,15 +253,7 @@ public class SJLoggerStorage {
     /// 获取磁盘上的持久化日志
     public func getPersistedLogs(completion: @escaping ([SJLoggerModel]) -> Void) {
         queue.async { [weak self] in
-            guard let self = self,
-                  let url = self.persistFileURL,
-                  FileManager.default.fileExists(atPath: url.path),
-                  let data = try? Data(contentsOf: url),
-                  let logs = try? JSONDecoder().decode([SJLoggerModel].self, from: data) else {
-                DispatchQueue.main.async { completion([]) }
-                return
-            }
-            
+            let logs = self?.persistFileURL.map(Self.readPersistedLogs) ?? []
             DispatchQueue.main.async {
                 completion(logs)
             }
@@ -419,47 +411,70 @@ public class SJLoggerStorage {
                   generation == self.persistGeneration,
                   SJLoggerConfig.shared.persistLogs,
                   let url = self.persistFileURL else { return }
-            var snapshot = self.logs
-            if mergeWithPersistedLogs {
-                snapshot = self.mergedWithPersistedLogs(snapshot, from: url)
-            }
-            do {
-                let data = try self.encodedSnapshotForPersistence(snapshot)
-                try data.write(to: url, options: .atomic)
-            } catch {
-                // 持久化失败时静默忽略，不影响主流程
+            autoreleasepool {
+                do {
+                    let data = try Self.encodedSnapshotForPersistence(
+                        self.logs, maxBytes: SJLoggerConfig.shared.maxPersistedLogFileSize
+                    ) {
+                        mergeWithPersistedLogs ? Self.readPersistedLogs(from: url) : []
+                    }
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    // 持久化失败时静默忽略，不影响主流程
+                }
             }
         }
     }
-    
-    private func mergedWithPersistedLogs(_ currentLogs: [SJLoggerModel], from url: URL) -> [SJLoggerModel] {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let persistedLogs = try? JSONDecoder().decode([SJLoggerModel].self, from: data) else {
-            return currentLogs
-        }
-        
-        let currentIds = Set(currentLogs.map { $0.id })
-        let olderPersistedLogs = persistedLogs.filter { !currentIds.contains($0.id) }
-        return currentLogs + olderPersistedLogs
+
+    private static func readPersistedLogs(from url: URL) -> [SJLoggerModel] {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+        return (try? JSONDecoder().decode([SJLoggerModel].self, from: data)) ?? []
     }
-    
-    private func encodedSnapshotForPersistence(_ logs: [SJLoggerModel]) throws -> Data {
+
+    /// 按新到旧逐条编码。遇到第一条放不下的日志即停止，保持原来的前缀裁剪规则。
+    static func encodedSnapshotForPersistence(
+        _ logs: [SJLoggerModel], maxBytes: Int, loadHistory: () -> [SJLoggerModel]
+    ) throws -> Data {
         let encoder = JSONEncoder()
-        let maxBytes = SJLoggerConfig.shared.maxPersistedLogFileSize
-        guard maxBytes > 0 else {
-            return try encoder.encode(logs)
+        let limit = maxBytes > 0 ? maxBytes : Int.max
+        var data = Data("[".utf8)
+
+        func append(_ log: SJLoggerModel) throws -> Bool {
+            let needsComma = data.count > 1
+            // 预留分隔符和右括号。Base64 每 4 字节最多容纳 3 字节原文，
+            // 超大请求体即使不计其他字段也放不下时，直接跳过编码。
+            let remaining = limit - data.count - (needsComma ? 2 : 1)
+            let bodyBudget = remaining / 4 * 3
+            guard remaining > 0,
+                  (log.requestBody?.count ?? 0) + (log.responseBody?.count ?? 0) <= bodyBudget else {
+                return false
+            }
+            return try autoreleasepool {
+                let record = try encoder.encode(log)
+                guard record.count <= remaining else { return false }
+                if needsComma { data.append(UInt8(ascii: ",")) }
+                data.append(record)
+                return true
+            }
         }
-        
-        var snapshot = logs
-        var data = try encoder.encode(snapshot)
-        while data.count > maxBytes && !snapshot.isEmpty {
-            snapshot.removeLast()
-            data = try encoder.encode(snapshot)
+
+        for log in logs {
+            guard try append(log) else {
+                data.append(UInt8(ascii: "]"))
+                return data
+            }
         }
+        // 当前日志已经占满文件时，无需读取和解码旧文件。
+        if data.count + 1 < limit {
+            let currentIDs = Set(logs.map { $0.id })
+            for log in loadHistory() where !currentIDs.contains(log.id) {
+                guard try append(log) else { break }
+            }
+        }
+        data.append(UInt8(ascii: "]"))
         return data
     }
-    
+
     /// 清空磁盘上的持久化文件
     public func clearPersistedLogs() {
         queue.async(flags: .barrier) { [weak self] in
